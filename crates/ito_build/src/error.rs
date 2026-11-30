@@ -3,9 +3,9 @@ use std::io;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub enum BuildError {
+pub enum Error {
     #[error("idl: {0}")]
-    Idl(#[from] ito_idl::IdlError),
+    Idl(#[from] ito_idl::Error),
     #[error("io: {0}")]
     Io(#[from] io::Error),
     #[error("OUT_DIR is not set; call this from a build script")]

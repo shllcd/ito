@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-pub use error::BuildError;
+pub use error::Error;
 use ito_idl::{BreakingChange, Document};
 
 const DEFAULT_CRATE: &str = "::ito";
@@ -51,13 +51,13 @@ impl Generator {
         self
     }
 
-    pub fn generate(self) -> Result<PathBuf, BuildError> {
+    pub fn generate(self) -> Result<PathBuf, Error> {
         if !is_valid_crate_path(&self.crate_path) {
-            return Err(BuildError::CratePath(self.crate_path));
+            return Err(Error::CratePath(self.crate_path));
         }
         let docs = load_documents(&self.schemas)?;
         let code = rust::render_many(&docs, &self.crate_path)?;
-        let out_dir = env::var_os("OUT_DIR").ok_or(BuildError::OutDir)?;
+        let out_dir = env::var_os("OUT_DIR").ok_or(Error::OutDir)?;
         let out = Path::new(&out_dir).join(&self.out_file);
         fs::write(&out, code)?;
         let mut stdout = io::stdout();
@@ -69,41 +69,41 @@ impl Generator {
     }
 }
 
-pub fn generate_rust(schema: impl AsRef<Path>) -> Result<PathBuf, BuildError> {
+pub fn generate_rust(schema: impl AsRef<Path>) -> Result<PathBuf, Error> {
     Generator::new(schema.as_ref()).generate()
 }
 
-pub fn generate_rust_source(source: &str, krate: &str) -> Result<String, BuildError> {
+pub fn generate_rust_source(source: &str, krate: &str) -> Result<String, Error> {
     if !is_valid_crate_path(krate) {
-        return Err(BuildError::CratePath(krate.to_owned()));
+        return Err(Error::CratePath(krate.to_owned()));
     }
     let doc = ito_idl::parse(source)?;
     rust::render(&doc, krate)
 }
 
-pub fn generate_ts(schema: impl AsRef<Path>) -> Result<String, BuildError> {
+pub fn generate_ts(schema: impl AsRef<Path>) -> Result<String, Error> {
     let source = fs::read_to_string(schema.as_ref())?;
     generate_ts_source(&source)
 }
 
-pub fn generate_ts_many(schemas: &[impl AsRef<Path>]) -> Result<String, BuildError> {
+pub fn generate_ts_many(schemas: &[impl AsRef<Path>]) -> Result<String, Error> {
     let paths: Vec<PathBuf> = schemas.iter().map(|path| path.as_ref().to_path_buf()).collect();
     let docs = load_documents(&paths)?;
     ts::render_many(&docs)
 }
 
-pub fn generate_ts_source(source: &str) -> Result<String, BuildError> {
+pub fn generate_ts_source(source: &str) -> Result<String, Error> {
     let doc = ito_idl::parse(source)?;
     ts::render(&doc)
 }
 
-pub fn check_compat(old: &Path, new: &Path) -> Result<Vec<BreakingChange>, BuildError> {
+pub fn check_compat(old: &Path, new: &Path) -> Result<Vec<BreakingChange>, Error> {
     let old_doc = ito_idl::parse(&fs::read_to_string(old)?)?;
     let new_doc = ito_idl::parse(&fs::read_to_string(new)?)?;
     Ok(ito_idl::compat(&old_doc, &new_doc))
 }
 
-fn load_documents(paths: &[PathBuf]) -> Result<Vec<Document>, BuildError> {
+fn load_documents(paths: &[PathBuf]) -> Result<Vec<Document>, Error> {
     let mut docs = Vec::with_capacity(paths.len());
     for path in paths {
         let source = fs::read_to_string(path)?;

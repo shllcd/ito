@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use ito_idl::ir::{Def, Field, Fields, Payload, Schema, Shape, Ty, Variant};
 use ito_idl::{Document, ServiceDef};
 
-use crate::error::BuildError;
+use crate::error::Error;
 
 const PRELUDE: &str = r#"import { Codec, type Schema, type Ty } from "tyxrs";
 
@@ -117,11 +117,11 @@ export class Transport {
 }
 "#;
 
-pub fn render(doc: &Document) -> Result<String, BuildError> {
+pub fn render(doc: &Document) -> Result<String, Error> {
     render_many(std::slice::from_ref(doc))
 }
 
-pub fn render_many(docs: &[Document]) -> Result<String, BuildError> {
+pub fn render_many(docs: &[Document]) -> Result<String, Error> {
     let mut out = String::from(PRELUDE);
     out.push('\n');
 
@@ -142,7 +142,7 @@ pub fn render_many(docs: &[Document]) -> Result<String, BuildError> {
     Ok(out)
 }
 
-fn merge_schemas(docs: &[Document]) -> Result<Schema, BuildError> {
+fn merge_schemas(docs: &[Document]) -> Result<Schema, Error> {
     let mut merged: BTreeMap<String, Def> = BTreeMap::new();
     for def in docs.iter().flat_map(|doc| doc.schema().types) {
         match merged.entry(def.name.clone()) {
@@ -150,7 +150,7 @@ fn merge_schemas(docs: &[Document]) -> Result<Schema, BuildError> {
                 slot.insert(def);
             }
             Entry::Occupied(slot) if slot.get() != &def => {
-                return Err(BuildError::Codegen(format!("conflicting definition for `{}`", slot.key())));
+                return Err(Error::Codegen(format!("conflicting definition for `{}`", slot.key())));
             }
             Entry::Occupied(_) => {}
         }
@@ -274,7 +274,7 @@ fn render_variant(variant: &Variant, params: &[String]) -> String {
     }
 }
 
-fn render_service(out: &mut String, doc: &Document, service: &ServiceDef) -> Result<(), BuildError> {
+fn render_service(out: &mut String, doc: &Document, service: &ServiceDef) -> Result<(), Error> {
     let qualified = doc.qualified_service_name(service);
     let _ = writeln!(out, "export class {}Client {{", service.name);
     let _ = writeln!(out, "  private readonly transport: Transport;");
@@ -343,8 +343,8 @@ fn ts_ty(ty: &Ty, params: &[String]) -> String {
     }
 }
 
-fn to_json(value: &impl serde::Serialize) -> Result<String, BuildError> {
-    serde_json::to_string(value).map_err(|err| BuildError::Codegen(err.to_string()))
+fn to_json(value: &impl serde::Serialize) -> Result<String, Error> {
+    serde_json::to_string(value).map_err(|err| Error::Codegen(err.to_string()))
 }
 
 fn camel(name: &str) -> String {

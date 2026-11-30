@@ -3,7 +3,7 @@ use std::fmt;
 
 use tyx::ir::{Break, Def, Schema, Shape, Ty};
 
-use crate::error::IdlError;
+use crate::error::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
@@ -170,7 +170,7 @@ impl Document {
         format!("{}.{}", self.namespace, service.name)
     }
 
-    pub fn resolve_and_validate(&mut self) -> Result<(), IdlError> {
+    pub fn resolve_and_validate(&mut self) -> Result<(), Error> {
         let services: BTreeSet<String> = self.services.iter().map(|svc| svc.name.clone()).collect();
         for service in &mut self.services {
             resolve_cap_returns(&services, &mut service.methods);
@@ -178,12 +178,12 @@ impl Document {
         self.validate()
     }
 
-    pub fn validate(&self) -> Result<(), IdlError> {
+    pub fn validate(&self) -> Result<(), Error> {
         for type_def in &self.types {
             let name = &type_def.def.name;
             if type_def.rename_all.is_some() && !matches!(type_def.def.shape, Shape::Enum { .. }) {
                 let message = format!("type `{name}`: @rename_all renames enum variants");
-                return Err(IdlError::Validation(message));
+                return Err(Error::Validation(message));
             }
         }
         let schema = self.schema();
@@ -195,7 +195,7 @@ impl Document {
 
         for service in &self.services {
             if !seen_services.insert(service.name.as_str()) {
-                return Err(IdlError::Validation(format!("service `{}` is defined twice", service.name)));
+                return Err(Error::Validation(format!("service `{}` is defined twice", service.name)));
             }
             checker.check(service)?;
         }
@@ -233,24 +233,24 @@ struct ServiceCheck<'a> {
 }
 
 impl ServiceCheck<'_> {
-    fn check(&self, svc_def: &ServiceDef) -> Result<(), IdlError> {
+    fn check(&self, svc_def: &ServiceDef) -> Result<(), Error> {
         let svc = svc_def.name.as_str();
         let mut method_names = BTreeSet::new();
         let mut ordinals = BTreeSet::new();
         for method in &svc_def.methods {
             let mname = method.name.as_str();
             if !method_names.insert(mname) {
-                return Err(IdlError::Validation(format!("method `{svc}.{mname}` is defined twice")));
+                return Err(Error::Validation(format!("method `{svc}.{mname}` is defined twice")));
             }
             if !ordinals.insert(method.ordinal) {
                 let ord = method.ordinal;
-                return Err(IdlError::Validation(format!("method `{svc}.{mname}` reuses ordinal @{ord}")));
+                return Err(Error::Validation(format!("method `{svc}.{mname}` reuses ordinal @{ord}")));
             }
             if let Some(cap) = &method.cap_return
                 && !self.services.contains(cap.as_str())
             {
                 let msg = format!("method `{svc}.{mname}` unknown service `{cap}`");
-                return Err(IdlError::Validation(msg));
+                return Err(Error::Validation(msg));
             }
             check_defined_ty(&self.types, &method.request, svc, mname)?;
             check_defined_ty(&self.types, &method.response, svc, mname)?;
@@ -259,17 +259,17 @@ impl ServiceCheck<'_> {
     }
 }
 
-fn check_defined_ty(defined: &Arities<'_>, ty: &Ty, svc: &str, method: &str) -> Result<(), IdlError> {
+fn check_defined_ty(defined: &Arities<'_>, ty: &Ty, svc: &str, method: &str) -> Result<(), Error> {
     match ty {
         Ty::Named { name, args } => {
             let Some(&expected) = defined.get(name.as_str()) else {
                 let msg = format!("method `{svc}.{method}` references unknown type `{name}`");
-                return Err(IdlError::Validation(msg));
+                return Err(Error::Validation(msg));
             };
             if args.len() != expected {
                 let got = args.len();
                 let msg = format!("type `{name}` expects {expected} type argument(s), got {got}");
-                return Err(IdlError::Validation(msg));
+                return Err(Error::Validation(msg));
             }
             for arg in args {
                 check_defined_ty(defined, arg, svc, method)?;

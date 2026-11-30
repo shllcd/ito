@@ -1,7 +1,7 @@
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum IdlError {
+pub enum Error {
     #[error("line {line}:{column}: {message}")]
     Syntax { line: usize, column: usize, message: String },
     #[error("validation: {0}")]
@@ -10,7 +10,7 @@ pub enum IdlError {
     Schema(#[from] tyx::ir::Error),
 }
 
-impl IdlError {
+impl Error {
     #[must_use]
     pub fn syntax(line: usize, column: usize, message: impl Into<String>) -> Self {
         Self::Syntax { line, column, message: message.into() }

@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use ito_idl::ir::{Field, Fields, Payload, Shape, Ty, Variant, variant_indexes};
 use ito_idl::{Document, MethodDef, ServiceDef, TypeDef};
 
-use crate::error::BuildError;
+use crate::error::Error;
 
 fn is_keyword(word: &str) -> bool {
     matches!(
@@ -70,11 +70,11 @@ struct Emit<'a> {
     krate: &'a str,
 }
 
-pub fn render(doc: &Document, krate: &str) -> Result<String, BuildError> {
+pub fn render(doc: &Document, krate: &str) -> Result<String, Error> {
     render_many(std::slice::from_ref(doc), krate)
 }
 
-pub fn render_many(docs: &[Document], krate: &str) -> Result<String, BuildError> {
+pub fn render_many(docs: &[Document], krate: &str) -> Result<String, Error> {
     let mut emit = Emit { out: String::new(), krate };
     for type_def in collect_defs(docs)? {
         emit.def(type_def)?;
@@ -87,14 +87,14 @@ pub fn render_many(docs: &[Document], krate: &str) -> Result<String, BuildError>
     Ok(emit.out)
 }
 
-fn collect_defs(docs: &[Document]) -> Result<Vec<&TypeDef>, BuildError> {
+fn collect_defs(docs: &[Document]) -> Result<Vec<&TypeDef>, Error> {
     let mut seen: BTreeMap<&str, &TypeDef> = BTreeMap::new();
     let mut defs = Vec::new();
     for type_def in docs.iter().flat_map(|doc| &doc.types) {
         let name = type_def.def.name.as_str();
         if let Some(prev) = seen.insert(name, type_def) {
             if prev != type_def {
-                return Err(BuildError::Codegen(format!("conflicting definition for `{name}`")));
+                return Err(Error::Codegen(format!("conflicting definition for `{name}`")));
             }
             continue;
         }
@@ -117,7 +117,7 @@ impl Emit<'_> {
         self.out.push('\n');
     }
 
-    fn def(&mut self, type_def: &TypeDef) -> Result<(), BuildError> {
+    fn def(&mut self, type_def: &TypeDef) -> Result<(), Error> {
         let def = &type_def.def;
         let name = ident(&def.name)?;
         let params: Vec<String> = def.params.iter().map(|p| ident(p)).collect::<Result<_, _>>()?;
@@ -148,7 +148,7 @@ impl Emit<'_> {
         Ok(())
     }
 
-    fn enum_def(&mut self, name: &str, variants: &[Variant], type_def: &TypeDef) -> Result<(), BuildError> {
+    fn enum_def(&mut self, name: &str, variants: &[Variant], type_def: &TypeDef) -> Result<(), Error> {
         let params: Vec<String> = type_def.def.params.iter().map(|p| ident(p)).collect::<Result<_, _>>()?;
         let type_params = generics(&params);
         let all_unit = variants.iter().all(|variant| matches!(variant.payload, Payload::Unit));
@@ -171,7 +171,7 @@ impl Emit<'_> {
         Ok(())
     }
 
-    fn variant(&mut self, variant: &Variant, params: &[String], disc: &str) -> Result<(), BuildError> {
+    fn variant(&mut self, variant: &Variant, params: &[String], disc: &str) -> Result<(), Error> {
         let name = ident(&variant.name)?;
         match &variant.payload {
             Payload::Unit => self.line(format!("    {name}{disc},")),
@@ -195,7 +195,7 @@ impl Emit<'_> {
         Ok(())
     }
 
-    fn tuple_items(&self, fields: &[Field], params: &[String], vis: &str) -> Result<String, BuildError> {
+    fn tuple_items(&self, fields: &[Field], params: &[String], vis: &str) -> Result<String, Error> {
         let mut items = Vec::with_capacity(fields.len());
         for field in fields {
             let ty = field_ty(field, params, self.krate)?;
@@ -211,7 +211,7 @@ impl Emit<'_> {
         self.line(format!("#[tyx(crate = {krate}::tyx)]"));
     }
 
-    fn field(&mut self, field: &Field, params: &[String], style: &FieldStyle) -> Result<(), BuildError> {
+    fn field(&mut self, field: &Field, params: &[String], style: &FieldStyle) -> Result<(), Error> {
         let pad = " ".repeat(style.indent);
         if field.default && !field.optional {
             self.line(format!("{pad}#[tyx(default)]"));
@@ -223,7 +223,7 @@ impl Emit<'_> {
         Ok(())
     }
 
-    fn service(&mut self, doc: &Document, service: &ServiceDef) -> Result<(), BuildError> {
+    fn service(&mut self, doc: &Document, service: &ServiceDef) -> Result<(), Error> {
         let base = ident(&service.name)?;
         let qualified = doc.qualified_service_name(service);
         let const_name = format!("{}_SERVICE", snake(&service.name).to_ascii_uppercase());
@@ -239,7 +239,7 @@ impl Emit<'_> {
         Ok(())
     }
 
-    fn service_trait(&mut self, base: &str, methods: &[MethodDef]) -> Result<(), BuildError> {
+    fn service_trait(&mut self, base: &str, methods: &[MethodDef]) -> Result<(), Error> {
         let krate = self.krate;
         self.line(format!("pub trait {base}Service: Send + Sync + 'static {{"));
         for method in methods {
@@ -258,7 +258,7 @@ impl Emit<'_> {
         Ok(())
     }
 
-    fn server_struct(&mut self, base: &str, svc: &str) -> Result<(), BuildError> {
+    fn server_struct(&mut self, base: &str, svc: &str) -> Result<(), Error> {
         let krate = self.krate;
         let name = format!("{base}Server");
         self.line("#[derive(Debug)]");
@@ -287,7 +287,7 @@ impl Emit<'_> {
         Ok(())
     }
 
-    fn server_impl(&mut self, base: &str, svc: &str, methods: &[MethodDef]) -> Result<(), BuildError> {
+    fn server_impl(&mut self, base: &str, svc: &str, methods: &[MethodDef]) -> Result<(), Error> {
         let krate = self.krate;
         let err_fn = format!("{krate}::RpcError::not_found");
         self.line(format!("impl<T: {base}Service> {krate}::Service<{krate}::Cx, {krate}::Request>"));
@@ -344,7 +344,7 @@ impl Emit<'_> {
         Ok(())
     }
 
-    fn server_arm(&mut self, svc: &str, method: &MethodDef) -> Result<(), BuildError> {
+    fn server_arm(&mut self, svc: &str, method: &MethodDef) -> Result<(), Error> {
         let krate = self.krate;
         let fn_name = ident(&snake(&method.name))?;
         let req_ty = ty_expr(&method.request, &[], krate)?;
@@ -378,7 +378,7 @@ impl Emit<'_> {
         Ok(())
     }
 
-    fn client_struct(&mut self, base: &str) -> Result<(), BuildError> {
+    fn client_struct(&mut self, base: &str) -> Result<(), Error> {
         let name = format!("{base}Client");
         self.line("#[derive(Debug, Clone)]");
         self.line(format!("pub struct {name}<S> {{ service: S }}"));
@@ -396,7 +396,7 @@ impl Emit<'_> {
         Ok(())
     }
 
-    fn client_impl(&mut self, base: &str, svc: &str, methods: &[MethodDef]) -> Result<(), BuildError> {
+    fn client_impl(&mut self, base: &str, svc: &str, methods: &[MethodDef]) -> Result<(), Error> {
         let krate = self.krate;
         self.line(format!("impl<S> {base}Client<S>"));
         self.line("where");
@@ -414,7 +414,7 @@ impl Emit<'_> {
         Ok(())
     }
 
-    fn client_method(&mut self, svc: &str, method: &MethodDef) -> Result<(), BuildError> {
+    fn client_method(&mut self, svc: &str, method: &MethodDef) -> Result<(), Error> {
         let krate = self.krate;
         let fn_name = ident(&snake(&method.name))?;
         let req_ty = ty_expr(&method.request, &[], krate)?;
@@ -451,7 +451,7 @@ impl Emit<'_> {
         Ok(())
     }
 
-    fn client_pipelined_method(&mut self, svc: &str, method: &MethodDef) -> Result<(), BuildError> {
+    fn client_pipelined_method(&mut self, svc: &str, method: &MethodDef) -> Result<(), Error> {
         let Some(cap_svc) = &method.cap_return else {
             return Ok(());
         };
@@ -496,7 +496,7 @@ fn generics(params: &[String]) -> String {
     if params.is_empty() { String::new() } else { format!("<{}>", params.join(", ")) }
 }
 
-fn field_ty(field: &Field, params: &[String], krate: &str) -> Result<String, BuildError> {
+fn field_ty(field: &Field, params: &[String], krate: &str) -> Result<String, Error> {
     let ty = ty_expr(&field.ty, params, krate)?;
     Ok(if field.optional { format!("::core::option::Option<{ty}>") } else { ty })
 }
@@ -521,7 +521,7 @@ fn primitive_ty(ty: &Ty) -> Option<&'static str> {
     }
 }
 
-fn ty_expr(ty: &Ty, params: &[String], krate: &str) -> Result<String, BuildError> {
+fn ty_expr(ty: &Ty, params: &[String], krate: &str) -> Result<String, Error> {
     if let Some(prim) = primitive_ty(ty) {
         return Ok(prim.to_owned());
     }
@@ -541,26 +541,26 @@ fn ty_expr(ty: &Ty, params: &[String], krate: &str) -> Result<String, BuildError
         Ty::Named { name, args } => named_expr(name, args, params, krate),
         Ty::Param { index } => {
             let Some(param) = params.get(*index) else {
-                return Err(BuildError::Codegen(format!("missing type parameter ${index}")));
+                return Err(Error::Codegen(format!("missing type parameter ${index}")));
             };
             Ok(param.clone())
         }
-        _ => Err(BuildError::Codegen(format!("unsupported type `{ty}`"))),
+        _ => Err(Error::Codegen(format!("unsupported type `{ty}`"))),
     }
 }
 
-fn wrap_ty(container: &str, of: &Ty, params: &[String], krate: &str) -> Result<String, BuildError> {
+fn wrap_ty(container: &str, of: &Ty, params: &[String], krate: &str) -> Result<String, Error> {
     let inner = ty_expr(of, params, krate)?;
     Ok(format!("{container}<{inner}>"))
 }
 
-fn map_expr(key: &Ty, value: &Ty, params: &[String], krate: &str) -> Result<String, BuildError> {
+fn map_expr(key: &Ty, value: &Ty, params: &[String], krate: &str) -> Result<String, Error> {
     let key_ty = ty_expr(key, params, krate)?;
     let val_ty = ty_expr(value, params, krate)?;
     Ok(format!("::std::collections::BTreeMap<{key_ty}, {val_ty}>"))
 }
 
-fn named_expr(name: &str, args: &[Ty], params: &[String], krate: &str) -> Result<String, BuildError> {
+fn named_expr(name: &str, args: &[Ty], params: &[String], krate: &str) -> Result<String, Error> {
     let base = ident(name)?;
     if args.is_empty() {
         return Ok(base);
@@ -569,7 +569,7 @@ fn named_expr(name: &str, args: &[Ty], params: &[String], krate: &str) -> Result
     Ok(format!("{base}<{}>", rendered.join(", ")))
 }
 
-fn tuple_expr(items: &[Ty], params: &[String], krate: &str) -> Result<String, BuildError> {
+fn tuple_expr(items: &[Ty], params: &[String], krate: &str) -> Result<String, Error> {
     if items.is_empty() {
         return Ok("()".to_owned());
     }
@@ -580,17 +580,17 @@ fn tuple_expr(items: &[Ty], params: &[String], krate: &str) -> Result<String, Bu
     Ok(format!("({})", rendered.join(", ")))
 }
 
-fn ident(name: &str) -> Result<String, BuildError> {
+fn ident(name: &str) -> Result<String, Error> {
     let Some(first) = name.chars().next() else {
-        return Err(BuildError::Codegen("empty identifier".to_owned()));
+        return Err(Error::Codegen("empty identifier".to_owned()));
     };
     let is_valid_start = first == '_' || first.is_alphabetic();
     let is_valid_body = name.chars().all(|ch| ch == '_' || ch.is_alphanumeric());
     if !is_valid_start || !is_valid_body {
-        return Err(BuildError::Codegen(format!("`{name}` is not a valid Rust identifier")));
+        return Err(Error::Codegen(format!("`{name}` is not a valid Rust identifier")));
     }
     if name == "_" || matches!(name, "crate" | "self" | "Self" | "super") {
-        return Err(BuildError::Codegen(format!("`{name}` cannot be used as an identifier")));
+        return Err(Error::Codegen(format!("`{name}` cannot be used as an identifier")));
     }
     Ok(if is_keyword(name) { format!("r#{name}") } else { name.to_owned() })
 }

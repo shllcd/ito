@@ -1,4 +1,4 @@
-use crate::error::IdlError;
+use crate::error::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TokenKind {
@@ -39,7 +39,7 @@ struct Cursor<'a> {
 }
 
 impl Cursor<'_> {
-    fn read_number(&mut self, start_col: usize) -> Result<u32, IdlError> {
+    fn read_number(&mut self, start_col: usize) -> Result<u32, Error> {
         let bytes = self.source.as_bytes();
         let start = self.index;
         while bytes.get(self.index).is_some_and(u8::is_ascii_digit) {
@@ -48,7 +48,7 @@ impl Cursor<'_> {
         }
         let raw = &self.source[start..self.index];
         let parsed = raw.parse::<u32>();
-        parsed.map_err(|_| IdlError::syntax(self.line, start_col, format!("invalid integer `{raw}`")))
+        parsed.map_err(|_| Error::syntax(self.line, start_col, format!("invalid integer `{raw}`")))
     }
 
     fn read_ident(&mut self) -> String {
@@ -61,7 +61,7 @@ impl Cursor<'_> {
         self.source[start..self.index].to_owned()
     }
 
-    fn read_string(&mut self, start_col: usize) -> Result<String, IdlError> {
+    fn read_string(&mut self, start_col: usize) -> Result<String, Error> {
         let bytes = self.source.as_bytes();
         self.index += 1;
         self.column += 1;
@@ -73,13 +73,13 @@ impl Cursor<'_> {
                 return Ok(out);
             }
             if byte == b'\n' {
-                return Err(IdlError::syntax(self.line, start_col, "unterminated string literal"));
+                return Err(Error::syntax(self.line, start_col, "unterminated string literal"));
             }
             if byte == b'\\' {
                 self.index += 1;
                 self.column += 1;
                 let Some(&escaped) = bytes.get(self.index) else {
-                    return Err(IdlError::syntax(self.line, start_col, "unterminated escape sequence"));
+                    return Err(Error::syntax(self.line, start_col, "unterminated escape sequence"));
                 };
                 out.push(escaped as char);
                 self.index += 1;
@@ -90,11 +90,11 @@ impl Cursor<'_> {
             self.index += 1;
             self.column += 1;
         }
-        Err(IdlError::syntax(self.line, start_col, "unterminated string literal"))
+        Err(Error::syntax(self.line, start_col, "unterminated string literal"))
     }
 }
 
-pub(crate) fn tokenize(source: &str) -> Result<Vec<Token>, IdlError> {
+pub(crate) fn tokenize(source: &str) -> Result<Vec<Token>, Error> {
     let bytes = source.as_bytes();
     let mut cur = Cursor { source, index: 0, line: 1, column: 1 };
     let mut tokens = Vec::new();
@@ -145,7 +145,7 @@ pub(crate) fn tokenize(source: &str) -> Result<Vec<Token>, IdlError> {
         }
         let ch = byte as char;
         let msg = format!("unexpected character `{ch}`");
-        return Err(IdlError::syntax(cur.line, start_col, msg));
+        return Err(Error::syntax(cur.line, start_col, msg));
     }
 
     tokens.push(Token { kind: TokenKind::Eof, line: cur.line, column: cur.column });
