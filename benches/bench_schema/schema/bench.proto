@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package bench.v1;
+
+message EchoReq {
+  uint64 id = 1;
+  string payload = 2;
+}
+
+message EchoResp {
+  uint64 id = 1;
+  string payload = 2;
+  bool ok = 3;
+}
+
+service Echo {
+  rpc Echo(EchoReq) returns (EchoResp);
+}

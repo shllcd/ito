@@ -1,0 +1,19 @@
+[package]
+name = "ito_core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "signal", "sync", "time"] }
+tracing.workspace = true
+tyx = { workspace = true, features = ["uuid", "time"] }
+uuid.workspace = true
+
+[lints]
+workspace = true

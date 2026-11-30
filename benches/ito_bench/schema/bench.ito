@@ -1,0 +1,17 @@
+namespace bench.v1;
+
+table EchoReq {
+  id: u64;
+  payload: string;
+}
+
+table EchoResp {
+  id: u64;
+  payload: string;
+  ok: bool;
+}
+
+service Echo {
+  @idempotent
+  rpc Echo @0 (EchoReq) -> EchoResp;
+}

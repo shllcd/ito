@@ -1,0 +1,6 @@
+namespace health.v1;
+
+service Health {
+  @idempotent
+  rpc Ping @0 () -> string;
+}

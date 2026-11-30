@@ -1,0 +1,54 @@
+namespace notes.v1;
+
+enum Visibility : u8 {
+  Private = 0,
+  Public = 1,
+}
+
+table Note {
+  id: uuid;
+  body: string;
+  visibility: Visibility;
+  created: timestamp;
+  tag: string?;
+}
+
+table Page<T> {
+  items: [T];
+  next: string?;
+}
+
+table OpenSessionReq {
+  user: string;
+}
+
+table CreateNoteReq {
+  body: string;
+  visibility: Visibility;
+  tag: string?;
+}
+
+table GetNoteReq {
+  id: uuid;
+}
+
+table ListNotesReq {
+  limit: u32 = default;
+}
+
+service Session {
+  @idempotent
+  rpc WhoAmI @0 () -> string;
+  rpc CreateNote @1 (CreateNoteReq) -> Note;
+  @idempotent
+  rpc ListNotes @2 (ListNotesReq) -> Page<Note>;
+}
+
+service Notes {
+  rpc OpenSession @0 (OpenSessionReq) -> Session;
+  rpc CreateNote @1 (CreateNoteReq) -> Note;
+  @idempotent
+  rpc GetNote @2 (GetNoteReq) -> Note;
+  @idempotent
+  rpc ListNotes @3 (ListNotesReq) -> Page<Note>;
+}

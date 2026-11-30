@@ -1,0 +1,18 @@
+[package]
+name = "ito"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+http = ["ito_transport/http"]
+
+[dependencies]
+ito_core.workspace = true
+ito_transport.workspace = true
+
+[lints]
+workspace = true
