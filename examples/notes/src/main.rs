@@ -3,6 +3,7 @@ mod api {
     include!(concat!(env!("OUT_DIR"), "/ito_gen.rs"));
 }
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -17,28 +18,30 @@ use tokio::net::TcpListener;
 
 #[derive(Clone, Default)]
 struct Store {
-    notes: Arc<Mutex<BTreeMap<Uuid, Note>>>,
+    notes: Arc<Mutex<BTreeMap<Uuid, Note<'static>>>>,
 }
 
 impl Store {
-    fn insert(&self, req: CreateNoteReq) -> Note {
+    fn insert(&self, req: CreateNoteReq<'_>) -> Note<'static> {
         let id = Uuid::now_v7();
         let created = Timestamp::now_utc();
-        let note = Note { id, body: req.body, visibility: req.visibility, created, tag: req.tag };
+        let body = Cow::Owned(req.body.into_owned());
+        let tag = req.tag.map(|tag| Cow::Owned(tag.into_owned()));
+        let note = Note { id, body, visibility: req.visibility, created, tag };
         let mut guard = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
         guard.insert(note.id, note.clone());
         note
     }
 
-    fn get(&self, id: Uuid) -> Option<Note> {
+    fn get(&self, id: Uuid) -> Option<Note<'static>> {
         let guard = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
         guard.get(&id).cloned()
     }
 
-    fn list(&self, limit: u32) -> Page<Note> {
+    fn list(&self, limit: u32) -> Page<'static, Note<'static>> {
         let guard = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
         let max = if limit == 0 { usize::MAX } else { limit as usize };
-        let items: Vec<Note> = guard.values().take(max).cloned().collect();
+        let items: Vec<Note<'static>> = guard.values().take(max).cloned().collect();
         Page { items, next: None }
     }
 }
@@ -62,19 +65,19 @@ struct UserSession {
 }
 
 impl SessionService for UserSession {
-    async fn who_am_i(&self, _cx: &mut Cx, _req: ()) -> Result<String, RpcError> {
-        Ok(self.user.clone())
+    async fn who_am_i(&self, _cx: &mut Cx, _req: ()) -> Result<Cow<'static, str>, RpcError> {
+        Ok(Cow::Owned(self.user.clone()))
     }
 
-    async fn create_note(&self, _cx: &mut Cx, mut req: CreateNoteReq) -> Result<Note, RpcError> {
+    async fn create_note<'a>(&self, _cx: &mut Cx, mut req: CreateNoteReq<'a>) -> Result<Note<'a>, RpcError> {
         if req.body.trim().is_empty() {
             return Err(RpcError::invalid_argument("body cannot be empty"));
         }
-        req.tag = Some(self.user.clone());
+        req.tag = Some(Cow::Owned(self.user.clone()));
         Ok(self.store.insert(req))
     }
 
-    async fn list_notes(&self, _cx: &mut Cx, req: ListNotesReq) -> Result<Page<Note>, RpcError> {
+    async fn list_notes(&self, _cx: &mut Cx, req: ListNotesReq) -> Result<Page<'static, Note<'static>>, RpcError> {
         Ok(self.store.list(req.limit))
     }
 }
@@ -82,8 +85,8 @@ impl SessionService for UserSession {
 struct HealthHandler;
 
 impl HealthService for HealthHandler {
-    async fn ping(&self, _cx: &mut Cx, _req: ()) -> Result<String, RpcError> {
-        Ok("pong".to_owned())
+    async fn ping(&self, _cx: &mut Cx, _req: ()) -> Result<Cow<'static, str>, RpcError> {
+        Ok(Cow::Borrowed("pong"))
     }
 }
 
@@ -93,26 +96,26 @@ struct NotesHandler {
 }
 
 impl NotesService for NotesHandler {
-    async fn open_session(&self, _cx: &mut Cx, req: OpenSessionReq) -> Result<Capability, RpcError> {
+    async fn open_session(&self, _cx: &mut Cx, req: OpenSessionReq<'_>) -> Result<Capability, RpcError> {
         if req.user.trim().is_empty() {
             return Err(RpcError::invalid_argument("user cannot be empty"));
         }
-        let session = UserSession { user: req.user, store: self.store.clone() };
+        let session = UserSession { user: req.user.into_owned(), store: self.store.clone() };
         Ok(Capability::new(SessionServer::new(session)))
     }
 
-    async fn create_note(&self, _cx: &mut Cx, req: CreateNoteReq) -> Result<Note, RpcError> {
+    async fn create_note<'a>(&self, _cx: &mut Cx, req: CreateNoteReq<'a>) -> Result<Note<'a>, RpcError> {
         if req.body.trim().is_empty() {
             return Err(RpcError::invalid_argument("body cannot be empty"));
         }
         Ok(self.store.insert(req))
     }
 
-    async fn get_note(&self, _cx: &mut Cx, req: GetNoteReq) -> Result<Note, RpcError> {
+    async fn get_note(&self, _cx: &mut Cx, req: GetNoteReq) -> Result<Note<'static>, RpcError> {
         self.store.get(req.id).ok_or_else(|| RpcError::not_found(format!("note {} not found", req.id)))
     }
 
-    async fn list_notes(&self, _cx: &mut Cx, req: ListNotesReq) -> Result<Page<Note>, RpcError> {
+    async fn list_notes(&self, _cx: &mut Cx, req: ListNotesReq) -> Result<Page<'static, Note<'static>>, RpcError> {
         Ok(self.store.list(req.limit))
     }
 }
@@ -153,9 +156,7 @@ async fn main() -> Result<(), BoxError> {
 
     let inproc_client = NotesClient::new(server);
     let mut cx = Cx::new();
-    let body = "hello from in-process tyx".to_owned();
-    let tag = Some("local".to_owned());
-    let local_req = CreateNoteReq { body, visibility: Visibility::Public, tag };
+    let local_req = CreateNoteReq { body: Cow::Borrowed("hello from in-process tyx"), visibility: Visibility::Public, tag: None };
     let created = inproc_client.create_note(&mut cx, local_req).await?;
     tracing::info!(id = %created.id, "in-process tyx created note");
 
@@ -166,11 +167,10 @@ async fn main() -> Result<(), BoxError> {
     let pong = health_client.ping(&mut cx, ()).await?;
     tracing::info!(reply = %pong, "router dispatched health.v1.Health over same tcp mux");
 
-    let open_req = OpenSessionReq { user: "alice".to_owned() };
+    let open_req = OpenSessionReq { user: Cow::Borrowed("alice") };
     let (open_waiter, pipelined_session) = tcp_client.open_session_pipelined(&mut cx, open_req)?;
     let who = pipelined_session.who_am_i(&mut cx, ()).await?;
-    let pipe_body = "sent in 1-RTT pipelined over tcp".to_owned();
-    let pipe_req = CreateNoteReq { body: pipe_body, visibility: Visibility::Private, tag: None };
+    let pipe_req = CreateNoteReq { body: Cow::Borrowed("sent in 1-RTT pipelined over tcp"), visibility: Visibility::Private, tag: None };
     let alice_note = pipelined_session.create_note(&mut cx, pipe_req).await?;
     let _ = open_waiter.wait().await?;
     tracing::info!(user = %who, id = %alice_note.id, "1-RTT pipelined capability call succeeded");

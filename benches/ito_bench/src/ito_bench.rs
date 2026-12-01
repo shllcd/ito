@@ -3,6 +3,7 @@ mod api {
     include!(concat!(env!("OUT_DIR"), "/ito_gen.rs"));
 }
 
+use std::borrow::Cow;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use crate::stats::{BenchConfig, BenchResult, Samples, Timer, join};
 struct EchoHandler;
 
 impl EchoService for EchoHandler {
-    async fn echo(&self, _cx: &mut Cx, req: EchoReq) -> Result<EchoResp, RpcError> {
+    async fn echo<'a>(&self, _cx: &mut Cx, req: EchoReq<'a>) -> Result<EchoResp<'a>, RpcError> {
         Ok(EchoResp { id: req.id, payload: req.payload, ok: true })
     }
 }
@@ -97,7 +98,7 @@ where
     let mut cx = Cx::new();
     let warmup = EchoClient::new(connect().await?);
     for id in 0..config.warmup_requests as u64 {
-        let _ = warmup.echo(&mut cx, EchoReq { id, payload: payload.to_string() }).await?;
+        let _ = warmup.echo(&mut cx, EchoReq { id, payload: Cow::Owned(payload.to_string()) }).await?;
     }
     drop(warmup);
 
@@ -114,7 +115,7 @@ where
                 let mut id = worker as u64;
                 while !timer.is_over() {
                     let started = Instant::now();
-                    let req = EchoReq { id, payload: payload.to_string() };
+                    let req = EchoReq { id, payload: Cow::Owned(payload.to_string()) };
                     id = id.wrapping_add(1);
                     let is_ok = client.echo(&mut cx, req).await.is_ok_and(|resp| resp.ok);
                     samples.record(started, is_ok);

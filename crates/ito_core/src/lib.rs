@@ -18,7 +18,7 @@ pub use bytes::Bytes;
 pub use cap::{CapId, CapProxy, CapTable, Capability, DynService, Target};
 pub use cap::{PipelineProxy, PipelineWaiter, Pipeliner};
 pub use cap::{decode_cap_response, encode_cap_response};
-pub use codec::{MEDIA_TYPE_TYX, Message, decode, encode};
+pub use codec::{MEDIA_TYPE_TYX, decode, encode};
 pub use cx::{Cx, Meta};
 pub use error::{Code, RpcError};
 pub use frame::{Request, Response};
