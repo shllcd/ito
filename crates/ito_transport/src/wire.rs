@@ -1,14 +1,16 @@
 use std::collections::HashMap;
+use std::io::IoSlice;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bytes::Buf;
 use bytes::{Bytes, BytesMut};
 use ito_core::frame::{Frame, MAX_FRAME_BYTES, decode_request, decode_response, encode_request, encode_response};
 use ito_core::{CapId, CapTable, Cx, PipelineWaiter, Pipeliner};
 use ito_core::{Request, Response, RpcError, Service, Shutdown, Target};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, BufWriter};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -59,15 +61,14 @@ where
     }
 }
 
-async fn handle_connection<R, W, S>(reader: R, writer: W, service: Arc<S>, shutdown: Shutdown)
+async fn handle_connection<R, W, S>(mut reader: R, writer: W, service: Arc<S>, shutdown: Shutdown)
 where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
     S: Service<Cx, Request, Response = Response, Error = RpcError> + 'static,
 {
-    let mut reader = BufReader::new(reader);
     let (write_tx, write_rx) = mpsc::unbounded_channel::<Frame>();
-    tokio::spawn(writer_loop(BufWriter::new(writer), write_rx));
+    tokio::spawn(writer_loop(writer, write_rx));
 
     let caps = CapTable::new();
     let pending_caps: PendingCapMap = Arc::new(Mutex::new(HashMap::new()));
@@ -172,8 +173,8 @@ impl MuxClient {
         let pending: PendingReplyMap = Arc::new(Mutex::new(HashMap::new()));
         let reader_pending = Arc::clone(&pending);
 
-        tokio::spawn(writer_loop(BufWriter::new(writer), write_rx));
-        tokio::spawn(client_reader_loop(BufReader::new(reader), reader_pending));
+        tokio::spawn(writer_loop(writer, write_rx));
+        tokio::spawn(client_reader_loop(reader, reader_pending));
 
         Self { next_id: Arc::new(AtomicU64::new(1)), write_tx, pending }
     }
@@ -302,40 +303,61 @@ impl Pipeliner for UdsClient {
 }
 
 async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, frame: &Frame) -> Result<(), RpcError> {
-    let len = frame.len();
-    if len > MAX_FRAME_BYTES {
+    let body = frame.len();
+    if body > MAX_FRAME_BYTES {
         return Err(RpcError::protocol("frame exceeds maximum size"));
     }
-    let len = u32::try_from(len).map_err(|_| RpcError::protocol("frame length overflow"))?;
-    writer.write_all(&len.to_be_bytes()).await.map_err(io_unavailable)?;
-    writer.write_all(&frame.head).await.map_err(io_unavailable)?;
-    writer.write_all(&frame.payload).await.map_err(io_unavailable)?;
+    let len = u32::try_from(body).map_err(|_| RpcError::protocol("frame length overflow"))?;
+    let len_bytes = len.to_be_bytes();
+    let parts: [&[u8]; 3] = [&len_bytes, &frame.head, &frame.payload];
+    let total: usize = parts.iter().map(|part| part.len()).sum();
+    let mut written = 0;
+    while written < total {
+        let mut iov: [IoSlice<'_>; 3] = std::array::from_fn(|_| IoSlice::new(&[]));
+        let mut count = 0;
+        let mut skip = written;
+        for part in parts {
+            if skip >= part.len() {
+                skip -= part.len();
+                continue;
+            }
+            iov[count] = IoSlice::new(&part[skip..]);
+            count += 1;
+            skip = 0;
+        }
+        let wrote = writer.write_vectored(&iov[..count]).await.map_err(io_unavailable)?;
+        if wrote == 0 {
+            return Err(io_unavailable(std::io::Error::from(std::io::ErrorKind::WriteZero)));
+        }
+        written += wrote;
+    }
     writer.flush().await.map_err(io_unavailable)?;
     Ok(())
 }
 
 async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R, buf: &mut BytesMut) -> Result<Option<Bytes>, RpcError> {
-    let mut header = [0u8; 4];
-    match reader.read_exact(&mut header).await {
-        Ok(_) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(err) => return Err(io_unavailable(err)),
+    while buf.len() < 4 {
+        let read = reader.read_buf(buf).await.map_err(io_unavailable)?;
+        if read == 0 {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            return Err(io_unavailable(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)));
+        }
     }
-    let len = u32::from_be_bytes(header) as usize;
+    let len = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
     if len > MAX_FRAME_BYTES {
         return Err(RpcError::protocol("frame exceeds maximum size"));
     }
+    let total = 4 + len;
     buf.reserve(len);
-    let mut filled = 0;
-    let mut limited = reader.take(len as u64);
-    while filled < len {
-        let read = limited.read_buf(buf).await.map_err(io_unavailable)?;
+    while buf.len() < total {
+        let read = reader.read_buf(buf).await.map_err(io_unavailable)?;
         if read == 0 {
-            let truncated = std::io::Error::from(std::io::ErrorKind::UnexpectedEof);
-            return Err(io_unavailable(truncated));
+            return Err(io_unavailable(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)));
         }
-        filled += read;
     }
+    buf.advance(4);
     Ok(Some(buf.split_to(len).freeze()))
 }
 
