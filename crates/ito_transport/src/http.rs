@@ -3,7 +3,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use http::header::{ACCEPT, CONTENT_TYPE, HeaderName, HeaderValue};
 use http::{HeaderMap, Method, Request as HttpRequest, Response as HttpResponse, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -74,12 +74,9 @@ where
         let err = RpcError::not_found("path must be /<service>/<method>");
         return Ok(error_response(request_id, &err));
     };
-    let payload = match body.collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(error) => {
-            let err = RpcError::protocol(format!("read body: {error}"));
-            return Ok(error_response(request_id, &err));
-        }
+    let payload = match body_bytes(body).await {
+        Ok(payload) => payload,
+        Err(error) => return Ok(error_response(request_id, &RpcError::protocol(format!("read body: {error}")))),
     };
 
     let mut cx = Cx::new().with_request_id(request_id);
@@ -150,7 +147,9 @@ fn error_response(request_id: Uuid, error: &RpcError) -> HttpResponse<Body> {
 
 fn attach_headers(response: &mut HttpResponse<Body>, request_id: Uuid) {
     response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static(MEDIA_TYPE_TYX));
-    if let Ok(value) = HeaderValue::from_str(&request_id.hyphenated().to_string()) {
+    let mut id_buf = [0u8; 36];
+    let id_text: &str = request_id.hyphenated().encode_lower(&mut id_buf);
+    if let Ok(value) = HeaderValue::from_str(id_text) {
         response.headers_mut().insert(REQUEST_ID_HEADER, value);
     }
 }
@@ -158,13 +157,14 @@ fn attach_headers(response: &mut HttpResponse<Body>, request_id: Uuid) {
 #[derive(Debug, Clone)]
 pub struct HttpClient {
     addr: SocketAddr,
+    host: Bytes,
     idle: Arc<Mutex<Vec<Sender>>>,
 }
 
 impl HttpClient {
     #[must_use]
     pub fn new(addr: SocketAddr) -> Self {
-        Self { addr, idle: Arc::new(Mutex::new(Vec::new())) }
+        Self { addr, host: Bytes::from(addr.to_string()), idle: Arc::new(Mutex::new(Vec::new())) }
     }
 
     async fn acquire(&self) -> Result<Sender, RpcError> {
@@ -210,7 +210,7 @@ impl Service<Cx, Request> for HttpClient {
     type Error = RpcError;
 
     async fn call(&self, cx: &mut Cx, req: Request) -> Result<Self::Response, Self::Error> {
-        let http_req = build_http_req(self.addr, cx.request_id(), req)?;
+        let http_req = build_http_req(&self.host, cx.request_id(), req)?;
         let mut sender = self.acquire().await?;
         let outcome = send(&mut sender, http_req).await;
         park_idle(&self.idle, sender);
@@ -224,18 +224,21 @@ async fn send(sender: &mut Sender, http_req: HttpRequest<Body>) -> Result<Respon
     read_http_res(res).await
 }
 
-fn build_http_req(addr: SocketAddr, req_id: Uuid, req: Request) -> Result<HttpRequest<Body>, RpcError> {
+fn build_http_req(host: &Bytes, req_id: Uuid, req: Request) -> Result<HttpRequest<Body>, RpcError> {
+    let host = HeaderValue::from_maybe_shared(host.clone()).map_err(|err| RpcError::internal(format!("host header: {err}")))?;
     let Some(service_name) = req.target.service_name() else {
         return Err(RpcError::protocol("http transport does not support capability targets"));
     };
     let path = format!("/{service_name}/{}", req.method);
+    let mut id_buf = [0u8; 36];
+    let id_text: &str = req_id.hyphenated().encode_lower(&mut id_buf);
     let mut builder = HttpRequest::builder()
         .method(Method::POST)
         .uri(path)
-        .header(http::header::HOST, addr.to_string())
+        .header(http::header::HOST, host)
         .header(CONTENT_TYPE, MEDIA_TYPE_TYX)
         .header(ACCEPT, MEDIA_TYPE_TYX)
-        .header(REQUEST_ID_HEADER, req_id.hyphenated().to_string());
+        .header(REQUEST_ID_HEADER, id_text);
     for (key, value) in &req.meta {
         builder = builder.header(key.as_str(), value.as_str());
     }
@@ -245,14 +248,40 @@ fn build_http_req(addr: SocketAddr, req_id: Uuid, req: Request) -> Result<HttpRe
 
 async fn read_http_res(res: HttpResponse<Incoming>) -> Result<Response, RpcError> {
     let status = res.status();
-    let collected = res.into_body().collect().await.map_err(|err| net_err("read body", err))?;
-    let body = collected.to_bytes();
+    let body = body_bytes(res.into_body()).await.map_err(|err| net_err("read body", err))?;
     if status.is_success() {
         return Ok(Response { meta: Default::default(), payload: body, exported_cap: None });
     }
     let fallback_err = RpcError::internal(format!("HTTP {status}"));
     let err = decode::<RpcError>(&body).unwrap_or(fallback_err);
     Err(err)
+}
+
+async fn body_bytes(mut body: Incoming) -> Result<Bytes, hyper::Error> {
+    let mut single: Option<Bytes> = None;
+    let mut joined: Option<BytesMut> = None;
+    while let Some(frame) = body.frame().await {
+        let frame = frame?;
+        let Ok(chunk) = frame.into_data() else { continue };
+        if let Some(buf) = joined.as_mut() {
+            buf.extend_from_slice(&chunk);
+            continue;
+        }
+        match single.take() {
+            None => single = Some(chunk),
+            Some(head) => {
+                let mut buf = BytesMut::with_capacity(head.len() + chunk.len());
+                buf.extend_from_slice(&head);
+                buf.extend_from_slice(&chunk);
+                joined = Some(buf);
+            }
+        }
+    }
+    Ok(match (joined, single) {
+        (Some(buf), _) => buf.freeze(),
+        (None, Some(bytes)) => bytes,
+        (None, None) => Bytes::new(),
+    })
 }
 
 fn net_err(action: &str, error: impl std::fmt::Display) -> RpcError {
