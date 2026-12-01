@@ -66,16 +66,10 @@ enum ResponseOutcome {
     Err(RpcError),
 }
 
-pub fn encode_request(call_id: u64, request_id: Uuid, req: &Request) -> Frame {
-    let envelope = RequestEnvelope {
-        call_id,
-        request_id,
-        target: req.target.clone(),
-        method: req.method.clone(),
-        method_id: req.method_id,
-        meta: req.meta.iter().map(|(key, value)| (key.clone(), value.clone())).collect(),
-    };
-    Frame { head: head_with_payload_length(&envelope, req.payload.len()), payload: req.payload.clone() }
+pub fn encode_request(call_id: u64, request_id: Uuid, req: Request) -> Frame {
+    let Request { target, method, method_id, meta, payload } = req;
+    let envelope = RequestEnvelope { call_id, request_id, target, method, method_id, meta: meta.into_iter().collect() };
+    Frame { head: head_with_payload_length(&envelope, payload.len()), payload }
 }
 
 pub fn decode_request(frame: &Bytes) -> Result<(u64, Uuid, Request), RpcError> {

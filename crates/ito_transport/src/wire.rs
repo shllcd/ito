@@ -179,7 +179,7 @@ impl MuxClient {
         Self { next_id: Arc::new(AtomicU64::new(1)), write_tx, pending }
     }
 
-    fn enqueue(&self, cx: &Cx, req: &Request) -> Result<(u64, ReplyRx), RpcError> {
+    fn enqueue(&self, cx: &Cx, req: Request) -> Result<(u64, ReplyRx), RpcError> {
         let call_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let encoded = encode_request(call_id, cx.request_id(), req);
         let (tx, rx) = oneshot::channel();
@@ -221,14 +221,14 @@ impl Service<Cx, Request> for MuxClient {
     type Error = RpcError;
 
     async fn call(&self, cx: &mut Cx, req: Request) -> Result<Self::Response, Self::Error> {
-        let (_, rx) = self.enqueue(cx, &req)?;
+        let (_, rx) = self.enqueue(cx, req)?;
         rx.await.unwrap_or_else(|_| Err(RpcError::unavailable("connection closed")))
     }
 }
 
 impl Pipeliner for MuxClient {
     fn start_pipeline(&self, cx: &mut Cx, req: Request) -> Result<(u64, PipelineWaiter), RpcError> {
-        let (call_id, rx) = self.enqueue(cx, &req)?;
+        let (call_id, rx) = self.enqueue(cx, req)?;
         Ok((call_id, PipelineWaiter::new(rx)))
     }
 }
