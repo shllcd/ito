@@ -4,7 +4,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ito_core::frame::{MAX_FRAME_BYTES, decode_request, decode_response, encode_request, encode_response};
+use bytes::{Bytes, BytesMut};
+use ito_core::frame::{Frame, MAX_FRAME_BYTES, decode_request, decode_response, encode_request, encode_response};
 use ito_core::{CapId, CapTable, Cx, PipelineWaiter, Pipeliner};
 use ito_core::{Request, Response, RpcError, Service, Shutdown, Target};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, BufWriter};
@@ -12,6 +13,7 @@ use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot, watch};
 
 type CapResult = Result<CapId, RpcError>;
+const FRAME_BUF_CAPACITY: usize = 16 * 1024;
 type PendingCapMap = Arc<Mutex<HashMap<u64, watch::Receiver<Option<CapResult>>>>>;
 type ReplyRx = oneshot::Receiver<Result<Response, RpcError>>;
 type PendingReplyMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Response, RpcError>>>>>;
@@ -64,19 +66,19 @@ where
     S: Service<Cx, Request, Response = Response, Error = RpcError> + 'static,
 {
     let mut reader = BufReader::new(reader);
-    let (write_tx, write_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let (write_tx, write_rx) = mpsc::unbounded_channel::<Frame>();
     tokio::spawn(writer_loop(BufWriter::new(writer), write_rx));
 
     let caps = CapTable::new();
     let pending_caps: PendingCapMap = Arc::new(Mutex::new(HashMap::new()));
+    let mut buf = BytesMut::with_capacity(FRAME_BUF_CAPACITY);
 
-    let mut frame = Vec::new();
     loop {
         let read = tokio::select! {
             () = shutdown.wait() => return,
-            res = read_frame(&mut reader, &mut frame) => res,
+            res = read_frame(&mut reader, &mut buf) => res,
         };
-        let Ok(true) = read else {
+        let Ok(Some(frame)) = read else {
             return;
         };
         let Ok((call_id, request_id, req)) = decode_request(&frame) else {
@@ -139,7 +141,7 @@ async fn resolve_pipeline_cap(pending_caps: &PendingCapMap, parent_call_id: u64)
     ready.as_ref().cloned().unwrap_or_else(|| Err(RpcError::internal("pipelined capability missing")))
 }
 
-async fn writer_loop<W: AsyncWrite + Unpin>(mut writer: W, mut rx: mpsc::UnboundedReceiver<Vec<u8>>) {
+async fn writer_loop<W: AsyncWrite + Unpin>(mut writer: W, mut rx: mpsc::UnboundedReceiver<Frame>) {
     while let Some(frame) = rx.recv().await {
         if write_frame(&mut writer, &frame).await.is_err() {
             return;
@@ -150,7 +152,7 @@ async fn writer_loop<W: AsyncWrite + Unpin>(mut writer: W, mut rx: mpsc::Unbound
 #[derive(Clone)]
 pub struct MuxClient {
     next_id: Arc<AtomicU64>,
-    write_tx: mpsc::UnboundedSender<Vec<u8>>,
+    write_tx: mpsc::UnboundedSender<Frame>,
     pending: PendingReplyMap,
 }
 
@@ -166,7 +168,7 @@ impl MuxClient {
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
-        let (write_tx, write_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (write_tx, write_rx) = mpsc::unbounded_channel::<Frame>();
         let pending: PendingReplyMap = Arc::new(Mutex::new(HashMap::new()));
         let reader_pending = Arc::clone(&pending);
 
@@ -194,8 +196,8 @@ impl MuxClient {
 }
 
 async fn client_reader_loop<R: AsyncRead + Unpin>(mut reader: R, pending: PendingReplyMap) {
-    let mut frame = Vec::new();
-    while let Ok(true) = read_frame(&mut reader, &mut frame).await {
+    let mut buf = BytesMut::with_capacity(FRAME_BUF_CAPACITY);
+    while let Ok(Some(frame)) = read_frame(&mut reader, &mut buf).await {
         let Ok((call_id, outcome)) = decode_response(&frame) else {
             break;
         };
@@ -299,32 +301,42 @@ impl Pipeliner for UdsClient {
     }
 }
 
-async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, payload: &[u8]) -> Result<(), RpcError> {
-    if payload.len() > MAX_FRAME_BYTES {
+async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, frame: &Frame) -> Result<(), RpcError> {
+    let len = frame.len();
+    if len > MAX_FRAME_BYTES {
         return Err(RpcError::protocol("frame exceeds maximum size"));
     }
-    let len = u32::try_from(payload.len()).map_err(|_| RpcError::protocol("frame length overflow"))?;
+    let len = u32::try_from(len).map_err(|_| RpcError::protocol("frame length overflow"))?;
     writer.write_all(&len.to_be_bytes()).await.map_err(io_unavailable)?;
-    writer.write_all(payload).await.map_err(io_unavailable)?;
+    writer.write_all(&frame.head).await.map_err(io_unavailable)?;
+    writer.write_all(&frame.payload).await.map_err(io_unavailable)?;
     writer.flush().await.map_err(io_unavailable)?;
     Ok(())
 }
 
-async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R, frame: &mut Vec<u8>) -> Result<bool, RpcError> {
+async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R, buf: &mut BytesMut) -> Result<Option<Bytes>, RpcError> {
     let mut header = [0u8; 4];
     match reader.read_exact(&mut header).await {
         Ok(_) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
+        Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(err) => return Err(io_unavailable(err)),
     }
     let len = u32::from_be_bytes(header) as usize;
     if len > MAX_FRAME_BYTES {
         return Err(RpcError::protocol("frame exceeds maximum size"));
     }
-    frame.clear();
-    frame.resize(len, 0);
-    reader.read_exact(frame).await.map_err(io_unavailable)?;
-    Ok(true)
+    buf.reserve(len);
+    let mut filled = 0;
+    let mut limited = reader.take(len as u64);
+    while filled < len {
+        let read = limited.read_buf(buf).await.map_err(io_unavailable)?;
+        if read == 0 {
+            let truncated = std::io::Error::from(std::io::ErrorKind::UnexpectedEof);
+            return Err(io_unavailable(truncated));
+        }
+        filled += read;
+    }
+    Ok(Some(buf.split_to(len).freeze()))
 }
 
 fn io_unavailable(error: std::io::Error) -> RpcError {

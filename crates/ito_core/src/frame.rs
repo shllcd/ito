@@ -24,6 +24,24 @@ pub struct Response {
     pub exported_cap: Option<CapId>,
 }
 
+#[derive(Debug, Clone)]
+pub struct Frame {
+    pub head: Bytes,
+    pub payload: Bytes,
+}
+
+impl Frame {
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.head.len() + self.payload.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.head.is_empty() && self.payload.is_empty()
+    }
+}
+
 #[derive(Debug, Type)]
 struct RequestEnvelope {
     call_id: u64,
@@ -32,7 +50,6 @@ struct RequestEnvelope {
     method: String,
     method_id: Option<u16>,
     meta: Vec<(String, String)>,
-    payload: Vec<u8>,
 }
 
 #[derive(Debug, Type)]
@@ -45,56 +62,83 @@ struct ResponseEnvelope {
 
 #[derive(Debug, Type)]
 enum ResponseOutcome {
-    Ok(Vec<u8>),
+    Ok,
     Err(RpcError),
 }
 
-pub fn encode_request(call_id: u64, request_id: Uuid, req: &Request) -> Vec<u8> {
-    let meta = req.meta.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
+pub fn encode_request(call_id: u64, request_id: Uuid, req: &Request) -> Frame {
     let envelope = RequestEnvelope {
         call_id,
         request_id,
         target: req.target.clone(),
         method: req.method.clone(),
         method_id: req.method_id,
-        meta,
-        payload: req.payload.to_vec(),
+        meta: req.meta.iter().map(|(key, value)| (key.clone(), value.clone())).collect(),
     };
-    tyx::to_vec(&envelope)
+    Frame { head: head_with_payload_length(&envelope, req.payload.len()), payload: req.payload.clone() }
 }
 
-pub fn decode_request(bytes: &[u8]) -> Result<(u64, Uuid, Request), RpcError> {
-    let envelope: RequestEnvelope = tyx::from_slice(bytes).map_err(bad_request_frame)?;
+pub fn decode_request(frame: &Bytes) -> Result<(u64, Uuid, Request), RpcError> {
+    let mut reader = tyx::Reader::new(frame);
+    let envelope: RequestEnvelope = tyx::Decode::decode(&mut reader).map_err(bad_request_frame)?;
+    let payload = reader.len_prefixed().map_err(bad_request_frame)?;
+    if !reader.is_empty() {
+        return Err(bad_request_frame(tyx::Error::TrailingBytes));
+    }
     let req = Request {
         target: envelope.target,
         method: envelope.method,
         method_id: envelope.method_id,
         meta: envelope.meta.into_iter().collect(),
-        payload: Bytes::from(envelope.payload),
+        payload: frame.slice_ref(payload),
     };
     Ok((envelope.call_id, envelope.request_id, req))
 }
 
-pub fn encode_response(call_id: u64, result: Result<Response, RpcError>) -> Vec<u8> {
-    let (meta, exported_cap, outcome) = match result {
-        Ok(res) => (res.meta, res.exported_cap, ResponseOutcome::Ok(res.payload.to_vec())),
-        Err(error) => (Meta::new(), None, ResponseOutcome::Err(error)),
-    };
-    let envelope = ResponseEnvelope { call_id, meta: meta.into_iter().collect(), exported_cap, outcome };
-    tyx::to_vec(&envelope)
+pub fn encode_response(call_id: u64, result: Result<Response, RpcError>) -> Frame {
+    match result {
+        Ok(res) => {
+            let envelope = ResponseEnvelope {
+                call_id,
+                meta: res.meta.into_iter().collect(),
+                exported_cap: res.exported_cap,
+                outcome: ResponseOutcome::Ok,
+            };
+            let head = head_with_payload_length(&envelope, res.payload.len());
+            Frame { head, payload: res.payload }
+        }
+        Err(error) => {
+            let envelope = ResponseEnvelope { call_id, meta: Vec::new(), exported_cap: None, outcome: ResponseOutcome::Err(error) };
+            Frame { head: head_with_payload_length(&envelope, 0), payload: Bytes::new() }
+        }
+    }
 }
 
-pub fn decode_response(bytes: &[u8]) -> Result<(u64, Result<Response, RpcError>), RpcError> {
-    let envelope: ResponseEnvelope = tyx::from_slice(bytes).map_err(bad_response_frame)?;
+pub fn decode_response(frame: &Bytes) -> Result<(u64, Result<Response, RpcError>), RpcError> {
+    let mut reader = tyx::Reader::new(frame);
+    let envelope: ResponseEnvelope = tyx::Decode::decode(&mut reader).map_err(bad_response_frame)?;
+    let call_id = envelope.call_id;
     let outcome = match envelope.outcome {
-        ResponseOutcome::Ok(payload) => {
-            let meta = envelope.meta.into_iter().collect();
-            let exported_cap = envelope.exported_cap;
-            Ok(Response { meta, payload: Bytes::from(payload), exported_cap })
+        ResponseOutcome::Ok => {
+            let payload = reader.len_prefixed().map_err(bad_response_frame)?;
+            if !reader.is_empty() {
+                return Err(bad_response_frame(tyx::Error::TrailingBytes));
+            }
+            Ok(Response {
+                meta: envelope.meta.into_iter().collect(),
+                payload: frame.slice_ref(payload),
+                exported_cap: envelope.exported_cap,
+            })
         }
         ResponseOutcome::Err(error) => Err(error),
     };
-    Ok((envelope.call_id, outcome))
+    Ok((call_id, outcome))
+}
+
+fn head_with_payload_length<T: tyx::Encode>(envelope: &T, payload_len: usize) -> Bytes {
+    let mut writer = tyx::Writer::from(tyx::to_vec(envelope));
+    writer.varint(payload_len as u64);
+    Bytes::from(writer.into_vec())
 }
 
 fn bad_request_frame(error: tyx::Error) -> RpcError {
