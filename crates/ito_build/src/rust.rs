@@ -777,10 +777,9 @@ impl Emit<'_> {
             self.line(format!("                {krate}::encode_cap_response(cx, cap)"));
         } else {
             let none = "::core::option::Option::None";
-            let resp = format!("{krate}::Response {{ meta, payload, exported_cap: {none} }}");
+            let resp = format!("{krate}::Response {{ payload, exported_cap: {none} }}");
             self.line(format!("                let output = self.inner.{fn_name}(cx, {arg}).await?;"));
             self.line(format!("                let payload = {krate}::encode(&output);"));
-            self.line("                let meta = cx.meta().clone();");
             self.line(format!("                ::core::result::Result::Ok({resp})"));
         }
         self.line("            }");
@@ -900,7 +899,6 @@ impl Emit<'_> {
         self.line(format!("            target: {krate}::Target::service({svc}),"));
         self.line(format!("            method: {name:?}.to_owned(),"));
         self.line(format!("            method_id: ::core::option::Option::Some({ord}),"));
-        self.line("            meta: cx.meta().clone(),");
         self.line("            payload,");
         self.line("        };");
     }

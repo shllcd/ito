@@ -188,8 +188,7 @@ pub trait Pipeliner: Service<Cx, Request, Response = Response, Error = RpcError>
 pub fn encode_cap_response(cx: &mut Cx, cap: Capability) -> Result<Response, RpcError> {
     let id = cx.export_cap(cap);
     let payload = encode(&id);
-    let meta = cx.meta().clone();
-    Ok(Response { meta, payload, exported_cap: Some(id) })
+    Ok(Response { payload, exported_cap: Some(id) })
 }
 
 pub fn decode_cap_response(response: &Response) -> Result<CapId, RpcError> {

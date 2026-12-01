@@ -1,11 +1,8 @@
-use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
 use crate::cap::{CapId, CapTable, Capability};
-
-pub type Meta = BTreeMap<String, String>;
 
 #[derive(Clone)]
 pub struct Cx {
@@ -14,7 +11,6 @@ pub struct Cx {
     method: String,
     is_idempotent: bool,
     deadline: Option<Instant>,
-    meta: Meta,
     caps: CapTable,
 }
 
@@ -26,7 +22,6 @@ impl std::fmt::Debug for Cx {
             .field("method", &self.method)
             .field("is_idempotent", &self.is_idempotent)
             .field("deadline", &self.deadline)
-            .field("meta", &self.meta)
             .finish()
     }
 }
@@ -46,7 +41,6 @@ impl Cx {
             method: String::new(),
             is_idempotent: false,
             deadline: None,
-            meta: BTreeMap::new(),
             caps: CapTable::new(),
         }
     }
@@ -100,15 +94,6 @@ impl Cx {
     }
 
     #[must_use]
-    pub fn meta(&self) -> &Meta {
-        &self.meta
-    }
-
-    pub fn meta_mut(&mut self) -> &mut Meta {
-        &mut self.meta
-    }
-
-    #[must_use]
     pub fn caps(&self) -> &CapTable {
         &self.caps
     }
@@ -136,7 +121,6 @@ impl Cx {
             method: String::new(),
             is_idempotent: false,
             deadline: self.deadline,
-            meta: self.meta.clone(),
             caps: self.caps.clone(),
         }
     }

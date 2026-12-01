@@ -3,7 +3,6 @@ use tyx::Type;
 use uuid::Uuid;
 
 use crate::cap::{CapId, Target};
-use crate::cx::Meta;
 use crate::error::RpcError;
 
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
@@ -13,13 +12,11 @@ pub struct Request {
     pub target: Target,
     pub method: String,
     pub method_id: Option<u16>,
-    pub meta: Meta,
     pub payload: Bytes,
 }
 
 #[derive(Debug, Clone)]
 pub struct Response {
-    pub meta: Meta,
     pub payload: Bytes,
     pub exported_cap: Option<CapId>,
 }
@@ -49,13 +46,11 @@ struct RequestEnvelope {
     target: Target,
     method: String,
     method_id: Option<u16>,
-    meta: Vec<(String, String)>,
 }
 
 #[derive(Debug, Type)]
 struct ResponseEnvelope {
     call_id: u64,
-    meta: Vec<(String, String)>,
     exported_cap: Option<CapId>,
     outcome: ResponseOutcome,
 }
@@ -67,8 +62,8 @@ enum ResponseOutcome {
 }
 
 pub fn encode_request(call_id: u64, request_id: Uuid, req: Request) -> Frame {
-    let Request { target, method, method_id, meta, payload } = req;
-    let envelope = RequestEnvelope { call_id, request_id, target, method, method_id, meta: meta.into_iter().collect() };
+    let Request { target, method, method_id, payload } = req;
+    let envelope = RequestEnvelope { call_id, request_id, target, method, method_id };
     Frame { head: head_with_payload_length(&envelope, payload.len()), payload }
 }
 
@@ -79,30 +74,20 @@ pub fn decode_request(frame: &Bytes) -> Result<(u64, Uuid, Request), RpcError> {
     if !reader.is_empty() {
         return Err(bad_request_frame(tyx::Error::TrailingBytes));
     }
-    let req = Request {
-        target: envelope.target,
-        method: envelope.method,
-        method_id: envelope.method_id,
-        meta: envelope.meta.into_iter().collect(),
-        payload: frame.slice_ref(payload),
-    };
+    let req =
+        Request { target: envelope.target, method: envelope.method, method_id: envelope.method_id, payload: frame.slice_ref(payload) };
     Ok((envelope.call_id, envelope.request_id, req))
 }
 
 pub fn encode_response(call_id: u64, result: Result<Response, RpcError>) -> Frame {
     match result {
         Ok(res) => {
-            let envelope = ResponseEnvelope {
-                call_id,
-                meta: res.meta.into_iter().collect(),
-                exported_cap: res.exported_cap,
-                outcome: ResponseOutcome::Ok,
-            };
+            let envelope = ResponseEnvelope { call_id, exported_cap: res.exported_cap, outcome: ResponseOutcome::Ok };
             let head = head_with_payload_length(&envelope, res.payload.len());
             Frame { head, payload: res.payload }
         }
         Err(error) => {
-            let envelope = ResponseEnvelope { call_id, meta: Vec::new(), exported_cap: None, outcome: ResponseOutcome::Err(error) };
+            let envelope = ResponseEnvelope { call_id, exported_cap: None, outcome: ResponseOutcome::Err(error) };
             Frame { head: head_with_payload_length(&envelope, 0), payload: Bytes::new() }
         }
     }
@@ -118,11 +103,7 @@ pub fn decode_response(frame: &Bytes) -> Result<(u64, Result<Response, RpcError>
             if !reader.is_empty() {
                 return Err(bad_response_frame(tyx::Error::TrailingBytes));
             }
-            Ok(Response {
-                meta: envelope.meta.into_iter().collect(),
-                payload: frame.slice_ref(payload),
-                exported_cap: envelope.exported_cap,
-            })
+            Ok(Response { payload: frame.slice_ref(payload), exported_cap: envelope.exported_cap })
         }
         ResponseOutcome::Err(error) => Err(error),
     };

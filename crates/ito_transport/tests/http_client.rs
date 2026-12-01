@@ -57,13 +57,7 @@ impl TestServer {
 }
 
 async fn call(client: &HttpClient, cx: &mut Cx) -> Result<Response, Box<dyn Error>> {
-    let request = Request {
-        target: Target::service("bench.v1.Echo"),
-        method: "Echo".to_owned(),
-        method_id: None,
-        meta: Default::default(),
-        payload: Bytes::new(),
-    };
+    let request = Request { target: Target::service("bench.v1.Echo"), method: "Echo".to_owned(), method_id: None, payload: Bytes::new() };
     Ok(client.call(cx, request).await?)
 }
 

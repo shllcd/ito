@@ -125,7 +125,6 @@ where
         req.target = Target::Cap(cap_id);
     }
     let mut cx = Cx::new().with_request_id(request_id).with_caps(caps);
-    *cx.meta_mut() = req.meta.clone();
     service.call(&mut cx, req).await
 }
 

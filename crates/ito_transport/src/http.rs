@@ -80,11 +80,9 @@ where
     };
 
     let mut cx = Cx::new().with_request_id(request_id);
-    copy_headers_to_meta(&parts.headers, &mut cx);
-    let meta = cx.meta().clone();
     let target = Target::service(rpc_service);
     let method = rpc_method.to_owned();
-    let frame = Request { target, method, method_id: None, meta, payload };
+    let frame = Request { target, method, method_id: None, payload };
 
     match service.call(&mut cx, frame).await {
         Ok(res) => Ok(ok_response(request_id, res.payload)),
@@ -109,14 +107,6 @@ fn check_media_type(headers: &HeaderMap, name: HeaderName) -> Result<(), RpcErro
         return Ok(());
     }
     Err(RpcError::unsupported_format(format!("unsupported media type `{media}`")))
-}
-
-fn copy_headers_to_meta(headers: &HeaderMap, cx: &mut Cx) {
-    for (name, value) in headers {
-        if let Ok(text) = value.to_str() {
-            cx.meta_mut().insert(name.as_str().to_owned(), text.to_owned());
-        }
-    }
 }
 
 fn split_rpc_path(path: &str) -> Option<(&str, &str)> {
@@ -232,16 +222,13 @@ fn build_http_req(host: &Bytes, req_id: Uuid, req: Request) -> Result<HttpReques
     let path = format!("/{service_name}/{}", req.method);
     let mut id_buf = [0u8; 36];
     let id_text: &str = req_id.hyphenated().encode_lower(&mut id_buf);
-    let mut builder = HttpRequest::builder()
+    let builder = HttpRequest::builder()
         .method(Method::POST)
         .uri(path)
         .header(http::header::HOST, host)
         .header(CONTENT_TYPE, MEDIA_TYPE_TYX)
         .header(ACCEPT, MEDIA_TYPE_TYX)
         .header(REQUEST_ID_HEADER, id_text);
-    for (key, value) in &req.meta {
-        builder = builder.header(key.as_str(), value.as_str());
-    }
     let built = builder.body(Full::new(req.payload));
     built.map_err(|err| RpcError::internal(format!("build http request: {err}")))
 }
@@ -250,7 +237,7 @@ async fn read_http_res(res: HttpResponse<Incoming>) -> Result<Response, RpcError
     let status = res.status();
     let body = body_bytes(res.into_body()).await.map_err(|err| net_err("read body", err))?;
     if status.is_success() {
-        return Ok(Response { meta: Default::default(), payload: body, exported_cap: None });
+        return Ok(Response { payload: body, exported_cap: None });
     }
     let fallback_err = RpcError::internal(format!("HTTP {status}"));
     let err = decode::<RpcError>(&body).unwrap_or(fallback_err);
