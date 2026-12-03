@@ -4,6 +4,7 @@ use thiserror::Error;
 use tyx::Type;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Type)]
+#[cfg_attr(feature = "json", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u8)]
 pub enum Code {
     InvalidArgument = 1,
@@ -84,6 +85,7 @@ impl fmt::Display for Code {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error, Type)]
+#[cfg_attr(feature = "json", derive(serde::Serialize, serde::Deserialize))]
 #[error("{code}: {message}")]
 pub struct RpcError {
     pub code: Code,

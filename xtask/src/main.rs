@@ -41,8 +41,16 @@ fn ci() -> bool {
         && run(&["check", "-p", "ito_core", "--locked"])
         && run(&["check", "-p", "ito_transport", "--no-default-features", "--locked"])
         && clippy(&["-p", "ito_transport", "--all-targets", "--features", "http"])
+        && clippy_json()
         && run(&["test", "--workspace", "--locked"])
+        && run(&["test", "--workspace", "--features", "json", "--locked"])
         && run(&["test", "-p", "ito_transport", "--features", "http", "--locked"])
+}
+
+fn clippy_json() -> bool {
+    let mut args = vec!["-p", "ito_core", "-p", "notes", "-p", "ito_bench", "--all-targets"];
+    args.extend(["--features", "json"]);
+    clippy(&args)
 }
 
 fn clippy(args: &[&str]) -> bool {

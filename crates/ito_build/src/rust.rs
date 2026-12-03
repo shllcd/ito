@@ -6,6 +6,8 @@ use ito_idl::{Document, MethodDef, ServiceDef, TypeDef};
 
 use crate::error::Error;
 
+const JSON: bool = cfg!(feature = "json");
+
 fn is_keyword(word: &str) -> bool {
     matches!(
         word,
@@ -207,7 +209,10 @@ impl Ctx<'_> {
             }),
             Ty::Uuid => Ok(format!("{}::Uuid", self.krate)),
             Ty::Timestamp => Ok(format!("{}::Timestamp", self.krate)),
-            Ty::Json => Ok(format!("{}::tyx::Json", self.krate)),
+            Ty::Json => {
+                let krate = self.krate;
+                Ok(if JSON { format!("{krate}::Json") } else { format!("{krate}::tyx::Json") })
+            }
             Ty::Option { of } => self.wrap("::core::option::Option", of, params, lifetime),
             Ty::Seq { of } => self.wrap("::std::vec::Vec", of, params, lifetime),
             Ty::Set { of } => self.wrap("::std::collections::BTreeSet", of, params, lifetime),
@@ -383,6 +388,7 @@ impl Emit<'_> {
             self.blank();
         }
 
+        let json = if JSON { format!("{krate}::Json") } else { format!("{krate}::tyx::Json") };
         let identities = [
             "()".to_owned(),
             "bool".to_owned(),
@@ -398,7 +404,7 @@ impl Emit<'_> {
             "f64".to_owned(),
             format!("{krate}::Uuid"),
             format!("{krate}::Timestamp"),
-            format!("{krate}::tyx::Json"),
+            json,
         ];
         for ty in identities {
             self.line(format!("impl IntoOwned for {ty} {{"));
@@ -452,6 +458,9 @@ impl Emit<'_> {
         self.derives(all_unit && params.is_empty());
         if let Some(rename_all) = type_def.rename_all {
             self.line(format!("#[tyx(rename_all = \"{rename_all}\")]"));
+            if JSON {
+                self.line(format!("#[serde(rename_all = \"{rename_all}\")]"));
+            }
         }
         if all_unit && pinned {
             self.line("#[repr(u32)]");
@@ -501,7 +510,16 @@ impl Emit<'_> {
     fn derives(&mut self, is_copy: bool) {
         let copy = if is_copy { ", Copy, Eq" } else { "" };
         let krate = self.ctx.krate;
-        self.line(format!("#[derive(Debug, Clone{copy}, PartialEq, {krate}::tyx::Type)]"));
+        let mut derive = format!("#[derive(Debug, Clone{copy}, PartialEq");
+        if JSON {
+            derive.push_str(&format!(", {krate}::serde::Serialize"));
+            derive.push_str(&format!(", {krate}::serde::Deserialize"));
+        }
+        derive.push_str(&format!(", {krate}::tyx::Type)]"));
+        self.line(derive);
+        if JSON {
+            self.line(format!("#[serde(crate = \"{krate}::serde\")]"));
+        }
         self.line(format!("#[tyx(crate = {krate}::tyx)]"));
     }
 
@@ -509,6 +527,9 @@ impl Emit<'_> {
         let pad = " ".repeat(style.indent);
         if field.default && !field.optional {
             self.line(format!("{pad}#[tyx(default)]"));
+        }
+        if JSON && (field.default || field.optional) {
+            self.line(format!("{pad}#[serde(default)]"));
         }
         let name = ident(&field.name)?;
         let vis = if style.is_pub { "pub " } else { "" };
@@ -779,7 +800,7 @@ impl Emit<'_> {
             let none = "::core::option::Option::None";
             let resp = format!("{krate}::Response {{ payload, exported_cap: {none} }}");
             self.line(format!("                let output = self.inner.{fn_name}(cx, {arg}).await?;"));
-            self.line(format!("                let payload = {krate}::encode(&output);"));
+            self.line(format!("                let payload = {krate}::encode(&output)?;"));
             self.line(format!("                ::core::result::Result::Ok({resp})"));
         }
         self.line("            }");
@@ -894,7 +915,7 @@ impl Emit<'_> {
     fn emit_request_build(&mut self, svc: &str, name: &str, ord: u16, idem: bool) {
         let krate = self.ctx.krate;
         self.line(format!("        cx.set_target({svc}, {name:?}, {idem});"));
-        self.line(format!("        let payload = {krate}::encode(&req);"));
+        self.line(format!("        let payload = {krate}::encode(&req)?;"));
         self.line(format!("        let frame = {krate}::Request {{"));
         self.line(format!("            target: {krate}::Target::service({svc}),"));
         self.line(format!("            method: {name:?}.to_owned(),"));

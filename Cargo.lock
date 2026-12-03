@@ -1206,6 +1206,8 @@ name = "ito_core"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "serde",
+ "sonic-rs",
  "thiserror",
  "time",
  "tokio",

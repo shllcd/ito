@@ -12,6 +12,7 @@ use crate::service::Service;
 use crate::{BoxFuture, decode, encode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Type)]
+#[cfg_attr(feature = "json", derive(serde::Serialize, serde::Deserialize))]
 pub struct CapId(pub u64);
 
 #[derive(Debug, Clone, PartialEq, Eq, Type)]
@@ -187,7 +188,7 @@ pub trait Pipeliner: Service<Cx, Request, Response = Response, Error = RpcError>
 
 pub fn encode_cap_response(cx: &mut Cx, cap: Capability) -> Result<Response, RpcError> {
     let id = cx.export_cap(cap);
-    let payload = encode(&id);
+    let payload = encode(&id)?;
     Ok(Response { payload, exported_cap: Some(id) })
 }
 

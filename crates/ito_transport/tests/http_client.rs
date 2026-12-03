@@ -12,7 +12,7 @@ use http_body_util::Full;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
-use ito_core::{Cx, MEDIA_TYPE_TYX, Request, Response, Service, Target};
+use ito_core::{Cx, MEDIA_TYPE, Request, Response, Service, Target};
 use ito_transport::HttpClient;
 use tokio::net::TcpListener;
 
@@ -36,7 +36,7 @@ impl TestServer {
                 let handler = service_fn(move |_| async move {
                     let mut response = HttpResponse::new(Full::new(Bytes::from_static(BODY)));
                     *response.status_mut() = StatusCode::OK;
-                    response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static(MEDIA_TYPE_TYX));
+                    response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static(MEDIA_TYPE));
                     if close_after_response {
                         response.headers_mut().insert(CONNECTION, HeaderValue::from_static("close"));
                     }

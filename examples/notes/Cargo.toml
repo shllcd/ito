@@ -10,6 +10,9 @@ publish.workspace = true
 name = "notes"
 path = "src/main.rs"
 
+[features]
+json = ["ito/json", "ito_build/json"]
+
 [dependencies]
 ito = { workspace = true, features = ["http"] }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

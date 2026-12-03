@@ -9,6 +9,7 @@ publish.workspace = true
 [features]
 default = []
 http = ["ito_transport/http"]
+json = ["ito_core/json"]
 
 [dependencies]
 ito_core.workspace = true

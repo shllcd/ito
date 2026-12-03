@@ -12,7 +12,7 @@ use hyper::client::conn::http1 as client_http1;
 use hyper::server::conn::http1 as server_http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
-use ito_core::{Cx, MEDIA_TYPE_TYX, Request, Response, RpcError, Service, Shutdown, Target, Uuid, decode, encode};
+use ito_core::{Cx, MEDIA_TYPE, Request, Response, RpcError, Service, Shutdown, Target, Uuid, decode, encode};
 use tokio::net::{TcpListener, TcpStream};
 
 const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
@@ -103,7 +103,7 @@ fn check_media_type(headers: &HeaderMap, name: HeaderName) -> Result<(), RpcErro
         return Ok(());
     };
     let media = raw.split(';').next().map(str::trim).unwrap_or_default();
-    if media.is_empty() || media.eq_ignore_ascii_case(MEDIA_TYPE_TYX) || media == "*/*" {
+    if media.is_empty() || media.eq_ignore_ascii_case(MEDIA_TYPE) || media == "*/*" {
         return Ok(());
     }
     Err(RpcError::unsupported_format(format!("unsupported media type `{media}`")))
@@ -128,7 +128,13 @@ fn ok_response(request_id: Uuid, payload: Bytes) -> HttpResponse<Body> {
 fn error_response(request_id: Uuid, error: &RpcError) -> HttpResponse<Body> {
     let code = error.code.http_status();
     let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    let body = encode(error);
+    let body = match encode(error) {
+        Ok(body) => body,
+        Err(encode_error) => {
+            tracing::error!(%encode_error, "failed to encode error response");
+            Bytes::new()
+        }
+    };
     let mut response = HttpResponse::new(Full::new(body));
     *response.status_mut() = status;
     attach_headers(&mut response, request_id);
@@ -136,7 +142,7 @@ fn error_response(request_id: Uuid, error: &RpcError) -> HttpResponse<Body> {
 }
 
 fn attach_headers(response: &mut HttpResponse<Body>, request_id: Uuid) {
-    response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static(MEDIA_TYPE_TYX));
+    response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static(MEDIA_TYPE));
     let mut id_buf = [0u8; 36];
     let id_text: &str = request_id.hyphenated().encode_lower(&mut id_buf);
     if let Ok(value) = HeaderValue::from_str(id_text) {
@@ -226,8 +232,8 @@ fn build_http_req(host: &Bytes, req_id: Uuid, req: Request) -> Result<HttpReques
         .method(Method::POST)
         .uri(path)
         .header(http::header::HOST, host)
-        .header(CONTENT_TYPE, MEDIA_TYPE_TYX)
-        .header(ACCEPT, MEDIA_TYPE_TYX)
+        .header(CONTENT_TYPE, MEDIA_TYPE)
+        .header(ACCEPT, MEDIA_TYPE)
         .header(REQUEST_ID_HEADER, id_text);
     let built = builder.body(Full::new(req.payload));
     built.map_err(|err| RpcError::internal(format!("build http request: {err}")))

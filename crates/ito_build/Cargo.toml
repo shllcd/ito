@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+json = []
+
 [dependencies]
 ito_idl.workspace = true
 serde.workspace = true
