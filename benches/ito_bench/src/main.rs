@@ -11,19 +11,19 @@ use std::collections::BTreeSet;
 use std::process::ExitCode;
 
 use futures::future::BoxFuture;
-use stats::{BenchConfig, BenchResult, print_table};
+use stats::{BenchConfig, BenchResult, HTTP_HARNESS, TCP_HARNESS, print_table};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type Runner = fn(&BenchConfig) -> BoxFuture<'_, Result<BenchResult, BoxError>>;
 
 const HARNESSES: &[(&str, Runner)] = &[
-    ("ito-tcp", |cfg| Box::pin(ito_bench::run_tcp(cfg))),
+    (TCP_HARNESS, |cfg| Box::pin(ito_bench::run_tcp(cfg))),
     ("axum", |cfg| Box::pin(axum_bench::run(cfg))),
     ("ntex", |cfg| Box::pin(ntex_bench::run(cfg))),
     ("volo-http", |cfg| Box::pin(volo_bench::run(cfg))),
     ("capnp-rpc", |cfg| Box::pin(capnp_bench::run(cfg))),
     ("tonic", |cfg| Box::pin(tonic_bench::run(cfg))),
-    ("ito-http-tyx", |cfg| Box::pin(ito_bench::run_http(cfg))),
+    (HTTP_HARNESS, |cfg| Box::pin(ito_bench::run_http(cfg))),
 ];
 
 struct Cli {

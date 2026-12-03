@@ -15,7 +15,7 @@ use ito::transport::{HttpClient, TcpClient, serve_http, serve_tcp};
 use ito::{App, BoxError, Cx, Request, Response, Router, RpcError, Service};
 use tokio::net::TcpListener;
 
-use crate::stats::{BenchConfig, BenchResult, Samples, Timer, join};
+use crate::stats::{BenchConfig, BenchResult, HTTP_HARNESS, Samples, TCP_HARNESS, Timer, join};
 
 #[derive(Clone)]
 struct EchoHandler;
@@ -37,7 +37,7 @@ pub async fn run_tcp(config: &BenchConfig) -> Result<BenchResult, BoxError> {
     .await?;
 
     let addr = server.addr;
-    let result = measure("ito-tcp", config, move || connect_tcp(addr)).await;
+    let result = measure(TCP_HARNESS, config, move || connect_tcp(addr)).await;
     server.stop().await;
     result
 }
@@ -53,7 +53,7 @@ pub async fn run_http(config: &BenchConfig) -> Result<BenchResult, BoxError> {
     .await?;
 
     let addr = server.addr;
-    let result = measure("ito-http-tyx", config, move || connect_http(addr)).await;
+    let result = measure(HTTP_HARNESS, config, move || connect_http(addr)).await;
     server.stop().await;
     result
 }

@@ -5,11 +5,16 @@ identical RPC: `Echo(EchoReq { id: u64, payload: String }) -> EchoResp { ..., ok
 
 ```sh
 cargo xtask bench
+cargo xtask bench --json
 cargo xtask bench --duration-ms 10000 --concurrency 64 --payload-bytes 512
 cargo xtask bench --only ito-tcp,ito-http-tyx,capnp-rpc,tonic
+cargo xtask bench --json --only ito-http-json,axum,ntex,volo-http
 ```
 
-Flags: `--duration-ms`, `--concurrency`, `--payload-bytes`, `--warmup`, `--only`.
+Flags: `--duration-ms`, `--concurrency`, `--payload-bytes`, `--warmup`, `--only`, `--json`.
+
+`--json` builds the ito harnesses with the `json` codec feature, so the ito HTTP and TCP
+benchmarks exchange JSON bodies instead of tyx. The default build benchmarks tyx.
 
 ## What is measured
 
@@ -20,6 +25,8 @@ Every harness binds `127.0.0.1:0`, warms up, then drives `--concurrency` worker 
 | --- | --- | --- |
 | `ito-tcp` | tyx binary framing | one persistent multiplexed `TcpClient` per worker |
 | `ito-http-tyx` | tyx over HTTP/1.1 | `HttpClient`, pooled keep-alive connections |
+| `ito-tcp-json` | JSON payloads, tyx transport framing | one persistent multiplexed `TcpClient` per worker |
+| `ito-http-json` | JSON over HTTP/1.1 | `HttpClient`, pooled keep-alive connections |
 | `axum` | JSON over HTTP/1.1 | keep-alive `hyper` client, one per worker |
 | `ntex` | JSON over HTTP/1.1 | same keep-alive client as axum |
 | `volo-http` | JSON over HTTP/1.1 | same keep-alive client as axum |

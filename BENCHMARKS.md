@@ -14,9 +14,14 @@ achieved requests per second plus p50/p95/p99 latency in microseconds.
 
 ```sh
 cargo xtask bench
+cargo xtask bench --json
 cargo xtask bench --duration-ms 10000 --concurrency 64 --payload-bytes 512
 cargo xtask bench --only ito-tcp,ito-http-tyx,capnp-rpc,tonic
+cargo xtask bench --json --only ito-http-json,axum,ntex,volo-http
 ```
+
+`--json` swaps the ito payload codec to JSON, producing the `ito-tcp-json` and
+`ito-http-json` harnesses; the default build keeps tyx.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -25,6 +30,7 @@ cargo xtask bench --only ito-tcp,ito-http-tyx,capnp-rpc,tonic
 | `--payload-bytes` | `64` | Size of the echoed payload string |
 | `--warmup` | `200` | Requests issued before the measured phase |
 | `--only` | all | Comma-separated harness names |
+| `--json` | off | Build the ito harnesses with the JSON payload codec |
 
 `protoc` and the Cap'n Proto compiler (`capnp`) must be on `PATH`. The tonic and Cap'n Proto
 bindings are generated at build time from `benches/bench_schema`; the ito bindings are
@@ -36,6 +42,8 @@ generated from `benches/ito_bench/schema/bench.ito` through `ito_build`.
 | --- | --- | --- |
 | `ito-tcp` | tyx binary framing | Persistent multiplexed `TcpClient`, one per worker |
 | `ito-http-tyx` | tyx over HTTP/1.1 | `HttpClient` with pooled keep-alive connections |
+| `ito-tcp-json` | JSON payloads, tyx transport framing | Persistent multiplexed `TcpClient`, one per worker |
+| `ito-http-json` | JSON over HTTP/1.1 | `HttpClient` with pooled keep-alive connections |
 | `axum` | JSON over HTTP/1.1 | Keep-alive `hyper` client, one per worker |
 | `ntex` | JSON over HTTP/1.1 | Keep-alive `hyper` client, one per worker |
 | `volo-http` | JSON over HTTP/1.1 | Keep-alive `hyper` client, one per worker |
@@ -75,6 +83,24 @@ harnesses, not as absolute throughput guarantees.
 
 At a 64-byte payload, `ito-tcp` matches the fastest JSON-over-HTTP/1.1 harness, and
 `ito-http-tyx` lands between the JSON stack and capnp-rpc.
+
+## Results: JSON payload, 64 bytes
+
+`duration=5000ms`, `concurrency=32`, `payload=64B`, `warmup=200`, built with
+`cargo xtask bench --json`.
+
+| Harness | Req/s | Requests | p50 (µs) | p95 (µs) | p99 (µs) | Req/s vs. axum |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ito-tcp-json` | 212,970.9 | 1,069,244 | 148 | 212 | 246 | 1.04× |
+| `ntex` | 206,353.7 | 1,031,899 | 146 | 255 | 387 | 1.01× |
+| `axum` | 204,532.0 | 1,022,865 | 154 | 225 | 263 | 1.00× |
+| `ito-http-json` | 202,150.5 | 1,010,901 | 156 | 227 | 264 | 0.99× |
+| `volo-http` | 202,035.3 | 1,010,361 | 156 | 227 | 264 | 0.99× |
+| `capnp-rpc` | 147,938.4 | 740,324 | 215 | 228 | 246 | 0.72× |
+| `tonic` | 58,936.7 | 294,731 | 533 | 780 | 902 | 0.29× |
+
+With JSON bodies, `ito-http-json` lands beside the other Hyper-based JSON-over-HTTP/1.1
+harnesses, while `ito-tcp-json` keeps the multiplexed TCP framing ahead of them.
 
 ## Results: 512-byte payload
 

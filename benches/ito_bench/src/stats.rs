@@ -7,6 +7,15 @@ use tokio::task::JoinHandle;
 pub const CONNECT_DEADLINE: Duration = Duration::from_secs(5);
 pub const CONNECT_POLL: Duration = Duration::from_millis(5);
 
+#[cfg(feature = "json")]
+pub const TCP_HARNESS: &str = "ito-tcp-json";
+#[cfg(not(feature = "json"))]
+pub const TCP_HARNESS: &str = "ito-tcp";
+#[cfg(feature = "json")]
+pub const HTTP_HARNESS: &str = "ito-http-json";
+#[cfg(not(feature = "json"))]
+pub const HTTP_HARNESS: &str = "ito-http-tyx";
+
 #[derive(Clone)]
 pub struct BenchConfig {
     pub duration_ms: u64,
@@ -135,8 +144,14 @@ fn percentile(sorted: &[u64], pct: f64) -> u64 {
 }
 
 pub const NOTES: &[(&str, &str)] = &[
-    ("ito-tcp", "persistent multiplexed tyx connection, binary framing"),
-    ("ito-http-tyx", "pooled HTTP/1.1 keep-alive connections, tyx binary body"),
+    #[cfg(feature = "json")]
+    (TCP_HARNESS, "persistent multiplexed JSON connection, binary framing"),
+    #[cfg(not(feature = "json"))]
+    (TCP_HARNESS, "persistent multiplexed tyx connection, binary framing"),
+    #[cfg(feature = "json")]
+    (HTTP_HARNESS, "pooled HTTP/1.1 keep-alive connections, JSON body"),
+    #[cfg(not(feature = "json"))]
+    (HTTP_HARNESS, "pooled HTTP/1.1 keep-alive connections, tyx binary body"),
     ("capnp-rpc", "single persistent connection, level 1 two-party protocol"),
     ("tonic", "gRPC over HTTP/2 with a shared multiplexed client channel"),
     ("axum|ntex|volo-http", "HTTP/1.1 keep-alive, one JSON body per request"),

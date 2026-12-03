@@ -35,5 +35,8 @@ volo-http.workspace = true
 [build-dependencies]
 ito_build.workspace = true
 
+[features]
+json = ["ito/json", "ito_build/json"]
+
 [lints]
 workspace = true

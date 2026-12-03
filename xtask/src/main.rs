@@ -27,10 +27,21 @@ fn main() -> ExitCode {
 }
 
 fn bench(extra: &[String]) -> bool {
-    let mut args = vec!["run", "--release", "-p", "ito_bench", "--"];
+    let mut args = vec!["run", "--release", "-p", "ito_bench"];
+    let mut json = false;
+    let mut bench_args = Vec::new();
     for arg in extra {
-        args.push(arg.as_str());
+        if arg == "--json" {
+            json = true;
+        } else {
+            bench_args.push(arg.as_str());
+        }
     }
+    if json {
+        args.extend(["--features", "json"]);
+    }
+    args.push("--");
+    args.extend(bench_args);
     run(&args)
 }
 
